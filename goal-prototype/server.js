@@ -176,6 +176,12 @@ function closeVotePhase() {
 
 // ---------- Sockets ----------
 io.on('connection', (socket) => {
+  // Un mensaje mal formado de cualquier cliente no debe tumbar el servidor (y perder la partida)
+  const on = socket.on.bind(socket);
+  socket.on = (ev, fn) => on(ev, (...args) => {
+    if (args[0] == null && ev !== 'answer' && ev !== 'disconnect') args[0] = undefined;
+    try { fn(...args); } catch (e) { console.error(`[${ev}]`, e.message); }
+  });
   socket.on('hello', ({ role, pin, token } = {}, cb = () => {}) => {
     if (role === 'admin') {
       if (pin !== ADMIN_PIN) return cb({ ok: false, error: 'PIN incorrecto' });
