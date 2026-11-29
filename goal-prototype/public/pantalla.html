@@ -1,9 +1,13 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" data-metro-ui="4" data-metro-module="goal">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GOAL · Pantalla</title>
+<link rel="stylesheet" href="https://apps.crossfitmpo.com/metro-os/v4.4.0/metro-layout.css">
+<script defer src="https://apps.crossfitmpo.com/metro-os/v4.4.0/metro-model.js"></script>
+<script defer src="https://apps.crossfitmpo.com/metro-os/v4.4.0/metro-platform.js"></script>
+<link rel="icon" href="https://apps.crossfitmpo.com/favicon.png">
 <link rel="stylesheet" href="app.css">
 <style>
   .wrap { max-width: 1400px; }
@@ -18,9 +22,10 @@
   #main .wod { font-size: 38px; line-height: 1.5; }
 </style>
 </head>
-<body>
+<body class="screen">
+<div data-metro-platform data-surface="public" data-title="GOAL · Pantalla"></div>
 <div class="wrap">
-  <div class="row"><div class="brand grow"><img src="logo.jpg" alt=""> GOAL <span>· CrossFit Metropolitano</span></div>
+  <div class="row"><div class="page-head grow"><p class="eyebrow">GOAL · Juego en directo</p><h1>CrossFit MetroPolitano</h1></div>
     <div class="muted">Código: <b class="code" id="code" style="font-size:32px"></b></div></div>
   <div class="grid">
     <div class="card" id="main"></div>
