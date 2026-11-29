@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GOAL · Coach</title>
+<link rel="stylesheet" href="app.css">
+<style> .wrap { max-width: 960px; } </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><img src="logo.jpg" alt=""> GOAL <span>· panel del coach</span></div>
+
+  <section id="login" class="card">
+    <label for="pin">PIN del coach</label>
+    <div class="row"><input id="pin" type="password" inputmode="numeric" class="grow" style="width:auto">
+      <button id="loginBtn">Entrar</button></div>
+  </section>
+
+  <section id="panel" class="hidden">
+    <div class="card row">
+      <div class="grow">Código: <span class="code" id="code"></span></div>
+      <a class="btn" href="pantalla" target="_blank">Abrir pantalla 📺</a>
+      <button class="secondary" id="newCode">Nuevo código</button>
+    </div>
+    <div class="tabs">
+      <button data-tab="people" class="on">👥 Participantes</button>
+      <button data-tab="quiz">❓ Quiz</button>
+      <button data-tab="vote">🗳️ Votación WOD</button>
+    </div>
+
+    <!-- Participantes -->
+    <div data-pane="people" class="card">
+      <label for="participants">Un nombre por línea</label>
+      <textarea id="participants" placeholder="Ana&#10;Luis&#10;Marta"></textarea>
+      <p class="row"><button id="saveParticipants">Guardar lista</button>
+        <button class="secondary" id="resetPoints">Poner puntos a 0</button>
+        <button class="secondary" id="toLobby">Pantalla: unirse (QR)</button></p>
+      <ul class="list" id="playersList"></ul>
+    </div>
+
+    <!-- Quiz -->
+    <div data-pane="quiz" class="card hidden">
+      <div id="quizLive"></div>
+      <div class="row" style="margin-top:10px">
+        <label class="grow" for="seconds" style="margin:0">Segundos por pregunta</label>
+        <input id="seconds" type="number" min="5" max="120" style="width:100px">
+      </div>
+      <h3>Preguntas</h3>
+      <ul class="list" id="qList"></ul>
+      <details class="card">
+        <summary>✏️ Editar preguntas, castigos y premios</summary>
+        <label>Preguntas: una por bloque. Primera línea = pregunta, siguientes = opciones; marca la correcta con *</label>
+        <textarea id="qEdit" style="min-height:260px"></textarea>
+        <label>Castigos (uno por línea)</label><textarea id="punEdit"></textarea>
+        <label>Premios para el más rápido (uno por línea)</label><textarea id="prizeEdit"></textarea>
+        <p><button id="saveQuiz">Guardar</button></p>
+      </details>
+    </div>
+
+    <!-- Votación -->
+    <div data-pane="vote" class="card hidden">
+      <div id="voteLive"></div>
+      <details class="card">
+        <summary>⚙️ Configurar votación</summary>
+        <label>Ejercicios a votar (uno por línea, 8–10 recomendado)</label><textarea id="exEdit"></textarea>
+        <label>¿Cuántos ejercicios entran en el WOD?</label><input id="pickCount" type="number" min="1" max="10">
+        <label>Opciones de repeticiones (separadas por coma)</label><input id="repEdit">
+        <label>Formatos (uno por línea)</label><textarea id="fmtEdit"></textarea>
+        <p><button id="saveVote">Guardar</button></p>
+      </details>
+    </div>
+  </section>
+</div>
+<script src="config.js"></script>
+<script src="socket.io/socket.io.js"></script>
+<script src="common.js"></script>
+<script>
+let S = null, tab = 'people', filled = false;
+const admin = (type, data) => socket.emit('admin', { type, data });
+const login = (pin) => socket.emit('hello', { role: 'admin', pin }, (r) => {
+  if (!r.ok) { toast(r.error); store.del('goal_pin'); return; }
+  store.set('goal_pin', pin); $('#login').classList.add('hidden'); $('#panel').classList.remove('hidden');
+});
+socket.on('connect', () => { const p = store.get('goal_pin'); if (p) login(p); });
+$('#loginBtn').onclick = () => login($('#pin').value);
+socket.on('state', (s) => { S = s; if (!filled) fillForms(); render(); });
+
+document.querySelectorAll('[data-tab]').forEach((b) => b.onclick = () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('[data-pane]').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== tab));
+});
+
+const lines = (id) => $(id).value.split('\n').map((s) => s.trim()).filter(Boolean);
+function fillForms() {
+  filled = true;
+  const a = S.admin;
+  $('#participants').value = S.participants.join('\n');
+  $('#seconds').value = S.quiz.seconds;
+  $('#qEdit').value = a.questions.map((q) => [q.q, ...q.options.map((o, i) => (i === q.correct ? '*' : '') + o)].join('\n')).join('\n\n');
+  $('#punEdit').value = a.punishments.join('\n');
+  $('#prizeEdit').value = a.prizes.join('\n');
+  $('#exEdit').value = S.vote.exercises.join('\n');
+  $('#pickCount').value = S.vote.pickCount;
+  $('#repEdit').value = S.vote.repOptions.join(', ');
+  $('#fmtEdit').value = S.vote.formats.join('\n');
+}
+
+$('#newCode').onclick = () => confirm('¿Generar código nuevo? Los que ya están dentro siguen conectados.') && admin('newCode');
+$('#saveParticipants').onclick = () => { admin('setParticipants', $('#participants').value); toast('Lista guardada'); };
+$('#resetPoints').onclick = () => confirm('¿Poner todos los puntos a 0?') && admin('resetPoints');
+$('#toLobby').onclick = () => admin('mode', 'lobby');
+$('#seconds').onchange = () => admin('setSeconds', $('#seconds').value);
+$('#saveQuiz').onclick = () => {
+  const qs = $('#qEdit').value.split(/\n\s*\n/).map((block) => {
+    const ls = block.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (ls.length < 3) return null;
+    const opts = ls.slice(1);
+    const correct = Math.max(0, opts.findIndex((o) => o.startsWith('*')));
+    return { q: ls[0], options: opts.map((o) => o.replace(/^\*/, '').trim()), correct };
+  }).filter(Boolean);
+  if (!qs.length) return toast('No hay preguntas válidas');
+  admin('setQuestions', qs);
+  admin('setLists', { punishments: lines('#punEdit'), prizes: lines('#prizeEdit') });
+  toast(`${qs.length} preguntas guardadas`);
+};
+$('#saveVote').onclick = () => {
+  admin('setVoteConfig', {
+    exercises: lines('#exEdit'), pickCount: Number($('#pickCount').value),
+    repOptions: $('#repEdit').value.split(',').map((s) => Number(s.trim())).filter(Boolean), formats: lines('#fmtEdit'),
+  });
+  toast('Votación configurada');
+};
+
+let tick = null;
+function render() {
+  if (!S || !S.admin) return;
+  $('#code').textContent = S.code;
+  $('#playersList').innerHTML = S.participants.map((n) => {
+    const p = S.players.find((x) => x.name === n);
+    return `<li><span>${p?.connected ? '🟢' : '⚪'} ${esc(n)}</span>
+      <span class="row">${p ? `<b>${p.points} pts</b>
+        <button class="secondary" data-adj="${esc(n)}" data-d="50">+50</button>
+        <button class="secondary" data-adj="${esc(n)}" data-d="-50">−50</button>
+        <button class="secondary" data-kick="${esc(n)}">Liberar</button>` : '<span class="muted">sin entrar</span>'}</span></li>`;
+  }).join('') || '<li class="muted">Añade participantes arriba</li>';
+  document.querySelectorAll('[data-adj]').forEach((b) => b.onclick = () => admin('adjustPoints', { name: b.dataset.adj, delta: Number(b.dataset.d) }));
+  document.querySelectorAll('[data-kick]').forEach((b) => b.onclick = () => admin('kick', b.dataset.kick));
+
+  // Quiz
+  const q = S.quiz;
+  clearInterval(tick);
+  $('#qList').innerHTML = S.admin.questions.map((x, i) => `<li><span>${i + 1}. ${esc(x.q)}
+      <span class="muted">→ ${esc(x.options[x.correct])}</span></span>
+      <button class="${i === q.index ? '' : 'secondary'}" data-q="${i}">${i === q.index ? 'Repetir' : 'Lanzar'}</button></li>`).join('');
+  document.querySelectorAll('[data-q]').forEach((b) => b.onclick = () => admin('startQuestion', Number(b.dataset.q)));
+  let live = '<p class="muted">Lanza una pregunta de la lista. Se revela sola al acabar el tiempo o cuando todos respondan.</p>';
+  if (S.mode === 'quiz' && q.question) {
+    if (q.phase === 'question') {
+      live = `<h3>▶️ ${esc(q.question.q)}</h3><p>Responden: <b>${q.answeredCount}/${S.players.length}</b> · <span class="timer" id="t"></span></p>
+        <button id="revealBtn">Revelar ya</button>`;
+    } else {
+      live = `<h3>✅ Revelada: ${esc(q.question.q)}</h3>
+        <p>${q.results.filter((r) => r.ok).length} aciertan · ${q.results.filter((r) => !r.ok).length} castigados</p>
+        ${q.index + 1 < q.total ? `<button id="nextBtn">Siguiente pregunta ➡️</button>` : '<p>🏁 Última pregunta. Mira la clasificación.</p>'}`;
+    }
+  }
+  $('#quizLive').innerHTML = live;
+  if ($('#revealBtn')) $('#revealBtn').onclick = () => admin('reveal');
+  if ($('#nextBtn')) $('#nextBtn').onclick = () => admin('startQuestion', q.index + 1);
+  if ($('#t')) { const t = () => { const el = $('#t'); if (el) el.textContent = secondsLeft(q.endsAt) + 's'; }; t(); tick = setInterval(t, 250); }
+
+  // Votación
+  const V = S.vote, n = V.voters.length;
+  const step = { idle: 'Sin empezar', exercises: '1/3 · Ejercicios', reps: '2/3 · Repeticiones', format: '3/3 · Formato', result: 'Resultado' }[V.phase];
+  const next = { exercises: 'Cerrar ejercicios ➡️', reps: 'Cerrar repeticiones ➡️', format: 'Cerrar y ver WOD 🔥' }[V.phase];
+  const top = (c) => Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, c2]) => `${esc(k)} (${c2})`).join(' · ');
+  let vl = `<p>Estado: <b>${step}</b>${V.phase !== 'idle' && V.phase !== 'result' ? ` · ${n} han votado` : ''}</p>`;
+  if (V.phase === 'exercises') vl += `<p class="muted">${top(V.exCounts)}</p>`;
+  if (V.phase === 'reps') vl += V.chosen.map((ex) => `<p class="muted">${esc(ex)}: ${top(V.repCounts[ex])}</p>`).join('');
+  if (V.phase === 'format') vl += `<p class="muted">${top(V.formatCounts)}</p>`;
+  if (V.phase === 'result') vl += wodText(V);
+  vl += `<p class="row">${next ? `<button id="closeBtn">${next}</button>` : ''}
+    <button class="${V.phase === 'idle' || V.phase === 'result' ? '' : 'secondary'}" id="startVote">${V.phase === 'idle' ? 'Empezar votación' : 'Reiniciar votación'}</button></p>`;
+  $('#voteLive').innerHTML = vl;
+  if ($('#closeBtn')) $('#closeBtn').onclick = () => admin('closeVotePhase');
+  $('#startVote').onclick = () => (V.phase === 'idle' || confirm('¿Reiniciar la votación? Se pierden los votos.')) && admin('startVote');
+}
+</script>
+</body>
+</html>

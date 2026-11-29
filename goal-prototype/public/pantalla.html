@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GOAL · Pantalla</title>
+<link rel="stylesheet" href="app.css">
+<style>
+  .wrap { max-width: 1400px; }
+  .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .qr { background: #fff; border-radius: 14px; padding: 10px; width: 260px; max-width: 100%; }
+  .answers button { min-height: 120px; font-size: 26px; cursor: default; }
+  h1.q { font-size: clamp(28px, 4vw, 52px); }
+  .votebar { display: grid; grid-template-columns: 220px 1fr 50px; gap: 10px; align-items: center; margin: 8px 0; font-size: 20px; }
+  .votebar .bar { height: 22px; }
+  .lb li { font-size: 20px; }
+  #main .wod { font-size: 38px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="row"><div class="brand grow"><img src="logo.jpg" alt=""> GOAL <span>· CrossFit Metropolitano</span></div>
+    <div class="muted">Código: <b class="code" id="code" style="font-size:32px"></b></div></div>
+  <div class="grid">
+    <div class="card" id="main"></div>
+    <div class="card">
+      <h3>🏆 Clasificación</h3>
+      <ul class="list lb" id="lb"></ul>
+    </div>
+  </div>
+</div>
+<script src="config.js"></script>
+<script src="socket.io/socket.io.js"></script>
+<script src="common.js"></script>
+<script>
+let S = null, tick = null, joinUrl = '';
+fetch('join-url').then((r) => r.json()).then((j) => { joinUrl = j.url; render(); });
+socket.on('connect', () => socket.emit('hello', {}));
+socket.on('state', (s) => { S = s; render(); });
+
+function render() {
+  if (!S) return;
+  $('#code').textContent = S.code;
+  $('#lb').innerHTML = S.players.slice(0, 15).map((p, i) =>
+    `<li><span>${i + 1}. ${esc(p.name)} ${p.connected ? '' : '<span class="pill">offline</span>'}</span><b>${p.points}</b></li>`).join('')
+    || '<li class="muted">Nadie conectado aún</li>';
+  const m = $('#main');
+  clearInterval(tick);
+  if (S.mode === 'quiz' && S.quiz.question) return renderQuiz(m);
+  if (S.mode === 'vote' && S.vote.phase !== 'idle') return renderVote(m);
+  m.innerHTML = `<div class="row" style="gap:30px;align-items:flex-start">
+      <img class="qr" src="qr.svg?c=${S.code}" alt="QR">
+      <div><h1>¡Únete!</h1><p style="font-size:22px">Escanea el QR o entra en<br><b>${esc(joinUrl)}</b></p>
+      <p style="font-size:22px">y pon el código</p><div class="code" style="font-size:80px">${S.code}</div>
+      <p class="muted">${S.players.filter((p) => p.connected).length} / ${S.participants.length} conectados</p></div></div>`;
+}
+
+function renderQuiz(m) {
+  const q = S.quiz;
+  const opts = q.question.options.map((o, i) =>
+    `<button class="a${i % 4} ${q.phase === 'reveal' && q.question.correct === i ? 'correct' : ''}"
+      style="${q.phase === 'reveal' && q.question.correct !== i ? 'opacity:.3' : ''}">${esc(o)}</button>`).join('');
+  if (q.phase === 'question') {
+    m.innerHTML = `<div class="row"><span class="muted grow" style="font-size:20px">Pregunta ${q.index + 1}/${q.total}</span>
+      <span class="timer" id="t" style="font-size:48px"></span></div>
+      <h1 class="q">${esc(q.question.q)}</h1><div class="answers">${opts}</div>
+      <p class="muted" style="font-size:20px">Han respondido ${q.answeredCount} de ${S.players.length}</p>`;
+    const t = () => { const el = $('#t'); if (el) el.textContent = secondsLeft(q.endsAt); };
+    t(); tick = setInterval(t, 250);
+  } else {
+    const ok = q.results.filter((r) => r.ok), bad = q.results.filter((r) => !r.ok);
+    m.innerHTML = `<h1 class="q">${esc(q.question.q)}</h1><div class="answers">${opts}</div>
+      <div class="grid" style="grid-template-columns:1fr 1fr;margin-top:16px">
+        <div><h2 class="ok">✅ Aciertan (${ok.length})</h2><ul class="list">${ok.map((r) =>
+          `<li><span>${esc(r.name)}${r.prize ? ` 🏆 <b>${esc(r.prize)}</b>` : ''}</span><b>+${r.pts}</b></li>`).join('')}</ul></div>
+        <div><h2 class="bad">💀 Castigo (${bad.length})</h2><ul class="list">${bad.map((r) =>
+          `<li><span>${esc(r.name)}</span><b>${esc(r.punishment)}</b></li>`).join('')}</ul></div>
+      </div>`;
+  }
+}
+
+function bars(counts) {
+  const max = maxOf(counts);
+  return Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([k, c]) =>
+    `<div class="votebar"><span>${esc(k)}</span><div class="bar"><i style="width:${(c / max) * 100}%"></i></div><b>${c}</b></div>`).join('');
+}
+function renderVote(m) {
+  const V = S.vote, n = V.voters.length;
+  if (V.phase === 'exercises') {
+    m.innerHTML = `<h1>🗳️ Votad ${V.pickCount} ejercicios</h1><p class="muted">${n} han votado</p>${bars(V.exCounts)}`;
+  } else if (V.phase === 'reps') {
+    m.innerHTML = `<h1>🔢 ¿Cuántas repeticiones?</h1><p class="muted">${n} han votado</p>${V.chosen.map((ex) =>
+      `<h3>${esc(ex)}</h3>${bars(V.repCounts[ex])}`).join('')}`;
+  } else if (V.phase === 'format') {
+    m.innerHTML = `<h1>⏱️ ¿Qué formato?</h1><p class="muted">${n} han votado</p>${bars(V.formatCounts)}`;
+  } else {
+    m.innerHTML = `<h1>🔥 El WOD del pueblo</h1><div style="font-size:30px">${wodText(V)}</div>`;
+  }
+}
+</script>
+</body>
+</html>

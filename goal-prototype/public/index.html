@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GOAL · Metropolitano</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><img src="logo.jpg" alt=""> GOAL <span>· juego</span></div>
+
+  <!-- Entrar -->
+  <section id="join" class="card hidden">
+    <h2>Entra al juego</h2>
+    <label for="code">Código</label>
+    <input id="code" inputmode="numeric" maxlength="4" placeholder="1234">
+    <label for="name">¿Quién eres?</label>
+    <select id="name"></select>
+    <p></p>
+    <button id="joinBtn" style="width:100%">Entrar 💪</button>
+  </section>
+
+  <!-- Juego -->
+  <section id="game" class="hidden">
+    <div class="row"><b id="me" class="grow"></b><span class="pill" id="myPoints"></span></div>
+    <div id="view" class="card"></div>
+  </section>
+</div>
+<script src="config.js"></script>
+<script src="socket.io/socket.io.js"></script>
+<script src="common.js"></script>
+<script>
+let S = null, me = null, myVotes = { ex: [], reps: {}, format: '' }, lastVotePhase = '', lastQ = -1, myAnswer = null;
+const params = new URLSearchParams(location.search);
+if (params.get('c')) $('#code').value = params.get('c');
+
+socket.on('connect', () => {
+  socket.emit('hello', { token: store.get('goal_token') }, (r) => {
+    if (r.name) { me = r.name; show(); } else { store.del('goal_token'); show(); }
+  });
+});
+socket.on('state', (s) => { S = s; render(); });
+
+$('#joinBtn').onclick = () => {
+  socket.emit('join', { code: $('#code').value.trim(), name: $('#name').value }, (r) => {
+    if (!r.ok) return toast(r.error);
+    me = r.name; store.set('goal_token', r.token); show(); render();
+  });
+};
+
+function show() {
+  $('#join').classList.toggle('hidden', !!me);
+  $('#game').classList.toggle('hidden', !me);
+}
+
+function render() {
+  if (!S) return;
+  if (!me) {
+    const sel = $('#name'), cur = sel.value;
+    const taken = new Set(S.players.filter((p) => p.connected).map((p) => p.name));
+    sel.innerHTML = '<option value="">— Elige tu nombre —</option>' + S.participants
+      .map((n) => `<option ${taken.has(n) ? 'disabled' : ''} ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('');
+    return;
+  }
+  const mine = S.players.find((p) => p.name === me);
+  if (!mine) { me = null; store.del('goal_token'); show(); return render(); }
+  $('#me').textContent = `Hola, ${me}`;
+  $('#myPoints').textContent = `${mine.points} pts · #${S.players.indexOf(mine) + 1}`;
+
+  const v = $('#view');
+  if (S.mode === 'quiz' && S.quiz.question) return renderQuiz(v);
+  if (S.mode === 'vote' && S.vote.phase !== 'idle') return renderVote(v);
+  v.innerHTML = `<h2>Estás dentro ✅</h2><p class="muted">Mira la pantalla. El coach empezará en breve.</p>`;
+}
+
+let tick = null;
+function renderQuiz(v) {
+  const q = S.quiz;
+  if (q.index !== lastQ) { lastQ = q.index; myAnswer = null; }
+  clearInterval(tick);
+  if (q.phase === 'question') {
+    const answered = q.answered.includes(me);
+    v.innerHTML = `
+      <div class="row"><span class="muted grow">Pregunta ${q.index + 1}/${q.total}</span><span class="timer" id="t"></span></div>
+      <h2>${esc(q.question.q)}</h2>
+      <div class="answers">${q.question.options.map((o, i) =>
+        `<button class="a${i % 4} ${myAnswer === i ? 'picked' : ''}" data-i="${i}" ${answered ? 'disabled' : ''}>${esc(o)}</button>`).join('')}</div>
+      <p class="muted">${answered ? 'Respuesta enviada. Espera…' : ''}</p>`;
+    v.querySelectorAll('[data-i]').forEach((b) => b.onclick = () => { myAnswer = Number(b.dataset.i); socket.emit('answer', myAnswer); });
+    const t = () => { const el = $('#t'); if (el) el.textContent = secondsLeft(q.endsAt) + 's'; };
+    t(); tick = setInterval(t, 250);
+  } else {
+    const r = q.results.find((x) => x.name === me);
+    if (!r) { v.innerHTML = '<p>Esperando…</p>'; return; }
+    v.innerHTML = r.ok
+      ? `<div class="result-card okbg"><div class="big">¡Correcto! 🎉</div><h2>+${r.pts} puntos</h2>
+         ${r.prize ? `<p>🏆 Has sido el más rápido. Premio:<br><b class="big" style="font-size:28px">${esc(r.prize)}</b></p>` : ''}</div>`
+      : `<div class="result-card badbg"><div class="big">${r.noAnswer ? '⏰ Sin respuesta' : '❌ Fallo'}</div>
+         <p>Respuesta correcta: <b>${esc(q.question.options[q.question.correct])}</b></p>
+         <p>Tu castigo:</p><div class="big" style="font-size:34px">${esc(r.punishment)}</div></div>`;
+  }
+}
+
+function renderVote(v) {
+  const V = S.vote;
+  if (V.phase !== lastVotePhase) { lastVotePhase = V.phase; if (V.phase === 'exercises') myVotes = { ex: [], reps: {}, format: '' }; }
+  const voted = V.voters.includes(me);
+  if (V.phase === 'exercises') {
+    v.innerHTML = `<h2>Vota ${V.pickCount} ejercicios</h2>
+      <p class="muted">Elegidos: ${myVotes.ex.length}/${V.pickCount}</p>
+      <div class="chips">${V.exercises.map((e) => `<button class="chip ${myVotes.ex.includes(e) ? 'on' : ''}" data-e="${esc(e)}">${esc(e)}</button>`).join('')}</div>
+      <p class="muted">${voted ? '✅ Voto guardado (puedes cambiarlo hasta que el coach cierre)' : ''}</p>`;
+    v.querySelectorAll('[data-e]').forEach((b) => b.onclick = () => {
+      const e = b.dataset.e, i = myVotes.ex.indexOf(e);
+      if (i >= 0) myVotes.ex.splice(i, 1); else if (myVotes.ex.length < V.pickCount) myVotes.ex.push(e); else return toast(`Máximo ${V.pickCount}`);
+      socket.emit('vote', myVotes.ex); renderVote(v);
+    });
+  } else if (V.phase === 'reps') {
+    v.innerHTML = `<h2>¿Cuántas repeticiones?</h2>${V.chosen.map((ex) => `
+      <label>${esc(ex)}</label><div class="chips">${V.repOptions.map((r) =>
+        `<button class="chip ${myVotes.reps[ex] === r ? 'on' : ''}" data-ex="${esc(ex)}" data-r="${r}">${r}</button>`).join('')}</div>`).join('')}
+      <p class="muted">${voted ? '✅ Voto guardado' : ''}</p>`;
+    v.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => {
+      myVotes.reps[b.dataset.ex] = Number(b.dataset.r); socket.emit('vote', myVotes.reps); renderVote(v);
+    });
+  } else if (V.phase === 'format') {
+    v.innerHTML = `<h2>¿Qué formato?</h2><div class="chips">${V.formats.map((f) =>
+      `<button class="chip ${myVotes.format === f ? 'on' : ''}" data-f="${esc(f)}">${esc(f)}</button>`).join('')}</div>
+      <p class="muted">${voted ? '✅ Voto guardado' : ''}</p>`;
+    v.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { myVotes.format = b.dataset.f; socket.emit('vote', myVotes.format); renderVote(v); });
+  } else if (V.phase === 'result') {
+    v.innerHTML = `<h2>🔥 Vuestro WOD</h2>${wodText(V)}<p class="muted">Lo habéis elegido vosotros. Sin quejas 😈</p>`;
+  }
+}
+</script>
+</body>
+</html>
